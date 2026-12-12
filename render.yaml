@@ -2,8 +2,10 @@
 # frontend is deployed separately on Vercel. See DEPLOYMENT.md.
 services:
   - type: web
-    name: medibot-api
+    name: medibot-api-v23
     runtime: docker
+    # Keep the API next to the database (Neon project in AWS ap-southeast-1).
+    region: singapore
     rootDir: backend
     dockerfilePath: ./Dockerfile
     # free: sleeps after 15 min idle (~1 min cold start), 512 MB RAM. Use starter or above for real users.
@@ -23,25 +25,24 @@ services:
         generateValue: true
       - key: DATABASE_URL
         sync: false
+      # The Vercel frontend (calls go through its same-origin /api proxy; CORS covers direct calls).
       - key: CORS_ORIGINS
-        sync: false
+        value: https://medibot-v23.vercel.app
       - key: PUBLIC_APP_URL
-        sync: false
+        value: https://medibot-v23.vercel.app
       - key: EMERGENCY_NUMBER
         value: 112 / 911
+      # Groq (OpenAI-compatible). Model checked 2026-12-12: answers in ~2 s, rewrites follow-ups correctly.
+      # (openai/gpt-oss-120b spends its small helper-call budget on hidden reasoning, so it is not used.)
       - key: LLM_PROVIDER
-        sync: false
+        value: openai_compatible
+      - key: LLM_BASE_URL
+        value: https://api.groq.com/openai/v1
       - key: LLM_MODEL
-        sync: false
+        value: qwen/qwen3.8-27b
+      - key: LLM_PROVIDER_LABEL
+        value: Qwen3 27B on Groq
       - key: LLM_API_KEY
         sync: false
-      - key: LLM_BASE_URL
-        sync: false
-      - key: LLM_PROVIDER_LABEL
-        sync: false
-      - key: ESCALATION_WEBHOOK_URL
-        sync: false
-      - key: BOOTSTRAP_ADMIN_EMAIL
-        sync: false
-      - key: BOOTSTRAP_ADMIN_PASSWORD
-        sync: false
+      # Optional, add in the dashboard if wanted: ESCALATION_WEBHOOK_URL.
+      # Create the first admin with app.scripts.create_user (see DEPLOYMENT.md) rather than env vars.
