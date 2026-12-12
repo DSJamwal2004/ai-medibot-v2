@@ -133,7 +133,12 @@ Deployed per DEPLOYMENT.md: Vercel (`medibot-v23.vercel.app`) → Render (`medib
 | Live chat: crushing chest pain to left arm | emergency banner with 112 / 911 and clinician-review button |
 | Admin console (admin created with `create_user` against Neon) | 5,476 documents, 29,540 chunks; Users/Audit tabs load |
 
-Known on the live site: a few MedQuAD documents have numeric titles (e.g. "0000424") from the source data.
+Fixed after launch: 3 CDC files in MedQuAD have an empty `<Focus>`, so they were titled by file number
+("0000199", "0000423", "0000424") and their template questions came out as "What is ?". The importer now uses
+curated topics for those files (and a question-based fallback for any other), fills the topic into template
+questions and collapses "??". The 3 documents were re-ingested locally and on Neon with
+`--only 0000199,0000423,0000424 --replace`: 0 numeric titles, totals unchanged (5,476 / 29,540); "What is
+vancomycin-resistant enterococci?" now retrieves "Vancomycin-resistant Enterococci (VRE)" (0.87). 3 new tests.
 
 ## Not tested / out of scope
 * Load and soak testing; multi-instance rate limiting.

@@ -11,6 +11,8 @@ Usage:
   git clone --depth 1 https://github.com/abachaa/MedQuAD.git /path/to/MedQuAD
   python -m app.scripts.ingest_medquad --path /path/to/MedQuAD [--subsets 4,5,6] [--limit 200]
 Idempotent: documents already ingested (by external id) are skipped.
+Re-ingest specific documents (e.g. after a parsing fix), replacing what is stored:
+  python -m app.scripts.ingest_medquad --path /path/to/MedQuAD --subsets 9 --only 0000199,0000423 --replace
 """
 from __future__ import annotations
 
@@ -34,6 +36,17 @@ SUBSETS = {
     "8_NHLBI_QA_XML": "NHLBI (NIH)",
     "9_CDC_QA": "Centers for Disease Control and Prevention (CDC)",
 }
+# A few MedQuAD files have an empty <Focus>. Topics below are taken from the cited CDC page and the
+# document's own questions, so they get a real title instead of their file number.
+FOCUS_OVERRIDES = {
+    ("9_CDC_QA", "0000199"): "Vaccine-Preventable Diseases",
+    ("9_CDC_QA", "0000423"): "VISA/VRSA (Vancomycin-Intermediate/Resistant Staphylococcus aureus)",
+    ("9_CDC_QA", "0000424"): "Vancomycin-resistant Enterococci (VRE)",
+}
+
+# A question template whose topic slot is empty, e.g. "What is (are)  ?" or "Who is at risk for ? ?".
+_EMPTY_SLOT = re.compile(r"(?:\(are\))?(?:\s{2,}\?|\s+\?\s*\?|\s*\(are\)\s*\?)\s*$")
+
 LICENSE = "MedQuAD (CC BY 4.0, Ben Abacha & Demner-Fushman 2019); text from the cited NIH/CDC page"
 
 
@@ -46,16 +59,32 @@ def _clean(text: str | None) -> str:
 
 
 def _question(q: str, focus: str) -> str:
+    q = (q or "").strip()
+    if focus and _EMPTY_SLOT.search(q):
+        q = _EMPTY_SLOT.sub(f" {focus}?", q)
     q = _clean(q).replace("(are)", "").replace(" ?", "?")
     q = re.sub(r"\s+", " ", q)
+    q = re.sub(r"\?{2,}", "?", q)
     return q or focus
+
+
+def _fallback_focus(root) -> str:
+    """Topic for a file without <Focus>: its first question that names a topic, in sentence case."""
+    for q_el in root.iter("Question"):
+        q = _clean(q_el.text)
+        if q and not _EMPTY_SLOT.search(q):
+            q = re.sub(r"\s+", " ", q.replace("(are)", "")).strip().rstrip("?").strip()
+            if len(q) >= 4:
+                return q[0].upper() + q[1:]
+    return ""
 
 
 def parse_document(path: Path, subset: str):
     root = ET.parse(path).getroot()
     doc_id = root.get("id") or path.stem
     url = root.get("url")
-    focus = _clean(root.findtext("Focus")) or path.stem
+    focus = (_clean(root.findtext("Focus")) or FOCUS_OVERRIDES.get((subset, doc_id))
+             or _fallback_focus(root) or path.stem)
     pairs = []
     for qa in root.iter("QAPair"):
         answer = _clean(qa.findtext("Answer"))
@@ -71,6 +100,9 @@ def main() -> None:
     parser.add_argument("--path", required=True, type=Path)
     parser.add_argument("--subsets", default="", help="comma-separated subset numbers, default: all with answers")
     parser.add_argument("--limit", type=int, default=0, help="max documents per subset (0 = all)")
+    parser.add_argument("--only", default="", help="comma-separated file ids (e.g. 0000199) to ingest")
+    parser.add_argument("--replace", action="store_true",
+                        help="with --only: delete and re-ingest these documents if already stored")
     args = parser.parse_args()
 
     from app.db.session import SessionLocal
@@ -81,6 +113,9 @@ def main() -> None:
 
     configure_logging()
     wanted = {s.strip() for s in args.subsets.split(",") if s.strip()}
+    only = {s.strip() for s in args.only.split(",") if s.strip()}
+    if args.replace and not only:
+        parser.error("--replace needs --only")
     t0 = time.time()
     total_docs = total_chunks = 0
 
@@ -94,6 +129,17 @@ def main() -> None:
                 print(f"skip {subset}: folder not found")
                 continue
             files = sorted(folder.glob("*.xml"))
+            if only:
+                files = [f for f in files if f.stem in only]
+            if args.replace:
+                for f in files:
+                    ext_id = parse_document(f, subset)["external_id"]
+                    old = db.scalar(select(DocumentSource).where(DocumentSource.external_id == ext_id))
+                    if old is not None:
+                        db.delete(old)  # chunks are removed by the cascade
+                        existing.discard(ext_id)
+                        print(f"  replacing {ext_id}")
+                db.flush()
             if args.limit:
                 files = files[: args.limit]
             batch: list[tuple[dict, list[ChunkInput]]] = []
