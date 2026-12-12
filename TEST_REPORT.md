@@ -140,6 +140,12 @@ questions and collapses "??". The 3 documents were re-ingested locally and on Ne
 `--only 0000199,0000423,0000424 --replace`: 0 numeric titles, totals unchanged (5,476 / 29,540); "What is
 vancomycin-resistant enterococci?" now retrieves "Vancomycin-resistant Enterococci (VRE)" (0.87). 3 new tests.
 
+Also fixed after launch: 639 stored headings ended in "??" (as written in the cancer.gov source data, e.g.
+"Who is at risk for Anal Cancer??"), which showed in quoted answers. Collapsed to a single "?" with one SQL
+update, locally and on Neon: 0 remaining; full-text vectors recomputed automatically (29,540 / 29,540).
+Stored embeddings were not recomputed (one extra "?" in the embedded heading has no practical effect);
+"Who is at risk for anal cancer?" still retrieves the "Anal Cancer" document on Neon (0.876).
+
 ## Not tested / out of scope
 * Load and soak testing; multi-instance rate limiting.
 * Real escalation webhook delivery to Slack/Teams (logic tested with no webhook configured).
