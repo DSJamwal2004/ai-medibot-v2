@@ -1,122 +1,132 @@
+"""Conversation persistence and conversation-scoped memory. Every query is scoped by user_id."""
 from __future__ import annotations
 
 from typing import Optional
-from sqlalchemy.orm import Session
 
-from app.models import Conversation, Message, DecisionLog
-from app.pipeline.schemas import MedibotResponse
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
+
+from app.core.config import settings
+from app.models import Conversation, Message
+from app.services.llm import LLMClient, LLMError
+from app.services.prompts import SUMMARY_SYSTEM
 from app.utils.logger import get_logger
 
-logger = get_logger("conversation_service")
+logger = get_logger("conversations")
 
 
-def get_or_create_conversation(
-    db: Session, user_id: int, conversation_id: Optional[int]
-) -> Conversation:
-    if conversation_id:
-        conv = (
-            db.query(Conversation)
-            .filter(Conversation.id == conversation_id, Conversation.user_id == user_id)
-            .first()
-        )
-        if conv:
-            return conv
+class NotFound(Exception):
+    pass
 
+
+def get_owned_conversation(db: Session, user_id: int, conversation_id: int) -> Conversation:
+    conv = db.scalar(select(Conversation).where(Conversation.id == conversation_id, Conversation.user_id == user_id))
+    if conv is None:
+        raise NotFound()
+    return conv
+
+
+def get_conversation_with_messages(db: Session, user_id: int, conversation_id: int) -> Conversation:
+    conv = db.scalar(
+        select(Conversation)
+        .where(Conversation.id == conversation_id, Conversation.user_id == user_id)
+        .options(selectinload(Conversation.messages))
+    )
+    if conv is None:
+        raise NotFound()
+    return conv
+
+
+def list_conversations(db: Session, user_id: int, limit: int = 100, q: Optional[str] = None) -> list[Conversation]:
+    stmt = select(Conversation).where(Conversation.user_id == user_id)
+    if q:
+        stmt = stmt.where(Conversation.title.ilike(f"%{q.replace('%', '').replace('_', '')}%"))
+    return list(db.scalars(stmt.order_by(Conversation.updated_at.desc(), Conversation.id.desc()).limit(limit)))
+
+
+def create_conversation(db: Session, user_id: int) -> Conversation:
     conv = Conversation(user_id=user_id)
     db.add(conv)
     db.flush()
     return conv
 
 
-def auto_title(text: str, max_words: int = 6) -> str:
+def make_title(text: str) -> str:
     words = text.strip().split()
-    title = " ".join(words[:max_words])
-    return title.capitalize() if title else "New conversation"
+    title = " ".join(words[:8])
+    if len(title) > 60:
+        title = title[:57].rstrip() + "…"
+    return (title[:1].upper() + title[1:]) if title else "New conversation"
 
 
-def save_user_message(db: Session, *, user_id: int, conversation_id: int, content: str) -> Message:
-    msg = Message(user_id=user_id, conversation_id=conversation_id, role="user", content=content)
+def add_message(db: Session, conv: Conversation, role: str, content: str, meta: Optional[dict] = None) -> Message:
+    msg = Message(conversation_id=conv.id, user_id=conv.user_id, role=role, content=content, meta=meta)
     db.add(msg)
-    db.flush()
-
-    # Auto-title conversation on first message
-    conv = db.query(Conversation).filter(Conversation.id == conversation_id).first()
-    if conv and not conv.title:
-        conv.title = auto_title(content)
-
-    return msg
-
-
-def save_assistant_message(
-    db: Session, *, user_id: int, conversation_id: int, content: str
-) -> Message:
-    msg = Message(
-        user_id=user_id, conversation_id=conversation_id, role="assistant", content=content
-    )
-    db.add(msg)
+    conv.updated_at = func.now()
     db.flush()
     return msg
 
 
-def save_decision_log(
-    db: Session,
-    *,
-    message_id: int,
-    conversation_id: int,
-    user_id: int,
-    result: MedibotResponse,
-    latency_ms: int,
-) -> DecisionLog:
-    log = DecisionLog(
-        message_id=message_id,
-        conversation_id=conversation_id,
-        user_id=user_id,
-        symptoms=[s.dict() for s in result.symptoms],
-        risk_level=result.risk_level,
-        conditions=[c.dict() for c in result.conditions],
-        advice=result.advice,
-        should_escalate=result.should_escalate,
-        urgency=result.urgency,
-        explanation=result.explanation,
-        confidence_score=result.confidence_score,
-        citations=[c.dict() for c in result.citations],
-        red_flags_triggered=result.red_flags_triggered,
-        llm_provider=result.llm_provider,
-        latency_ms=latency_ms,
+def recent_history(db: Session, conv: Conversation, before_message_id: int) -> list[dict]:
+    """Latest messages of THIS conversation before the current one, oldest first, within a char budget."""
+    rows = list(
+        db.scalars(
+            select(Message)
+            .where(Message.conversation_id == conv.id, Message.id < before_message_id)
+            .order_by(Message.id.desc())
+            .limit(settings.HISTORY_MAX_MESSAGES)
+        )
     )
-    db.add(log)
-    db.flush()
-    return log
+    history: list[dict] = []
+    budget = settings.HISTORY_MAX_CHARS
+    for m in rows:  # newest first
+        content = m.content if len(m.content) <= 1500 else m.content[:1500] + " …"
+        if budget - len(content) < 0:
+            break
+        budget -= len(content)
+        history.append({"role": m.role, "content": content, "id": m.id})
+    history.reverse()
+    # Providers require the first turn to be from the user.
+    while history and history[0]["role"] != "user":
+        history.pop(0)
+    return history
 
 
-def get_conversation_history(
-    db: Session, conversation_id: int, limit: int = 10
-) -> list[dict]:
-    messages = (
-        db.query(Message)
-        .filter(Message.conversation_id == conversation_id)
-        .order_by(Message.created_at.asc())
-        .limit(limit)
-        .all()
+def maybe_update_summary(db: Session, conv: Conversation, llm: Optional[LLMClient]) -> None:
+    """Fold messages that have dropped out of the verbatim window into a rolling summary."""
+    if llm is None:
+        return
+    window_ids = list(
+        db.scalars(
+            select(Message.id)
+            .where(Message.conversation_id == conv.id)
+            .order_by(Message.id.desc())
+            .limit(settings.HISTORY_MAX_MESSAGES)
+        )
     )
-    return [{"role": m.role, "content": m.content} for m in messages]
-
-
-def list_user_conversations(db: Session, user_id: int) -> list[Conversation]:
-    return (
-        db.query(Conversation)
-        .filter(Conversation.user_id == user_id)
-        .order_by(Conversation.updated_at.desc())
-        .limit(50)
-        .all()
+    if len(window_ids) < settings.HISTORY_MAX_MESSAGES:
+        return
+    oldest_in_window = min(window_ids)
+    already = conv.summary_upto_message_id or 0
+    pending = list(
+        db.scalars(
+            select(Message)
+            .where(Message.conversation_id == conv.id, Message.id > already, Message.id < oldest_in_window)
+            .order_by(Message.id)
+        )
     )
-
-
-def get_conversation_detail(
-    db: Session, conversation_id: int, user_id: int
-) -> Optional[Conversation]:
-    return (
-        db.query(Conversation)
-        .filter(Conversation.id == conversation_id, Conversation.user_id == user_id)
-        .first()
-    )
+    if len(pending) < 4:  # batch to limit LLM calls
+        return
+    transcript = "\n".join(f"{m.role.upper()}: {m.content[:800]}" for m in pending)
+    prior = f"Existing summary:\n{conv.summary}\n\n" if conv.summary else ""
+    try:
+        summary = llm.complete(
+            SUMMARY_SYSTEM, [{"role": "user", "content": f"{prior}New messages:\n{transcript}"}], max_tokens=250,
+            timeout=settings.LLM_HELPER_TIMEOUT_SECONDS,
+        ).strip()
+    except LLMError as e:
+        logger.warning("summary_failed", conversation_id=conv.id, error=str(e))
+        return
+    if summary:
+        conv.summary = summary[:2000]
+        conv.summary_upto_message_id = pending[-1].id
