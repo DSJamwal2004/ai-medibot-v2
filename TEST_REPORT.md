@@ -115,9 +115,28 @@ Bugs found by this run, now fixed:
   768 px; verified at 375×812.
 * Clinician review screen now renders MediBot's replies as formatted text instead of raw Markdown.
 
+## Live deployment checks (2026-12-12)
+Deployed per DEPLOYMENT.md: Vercel (`medibot-v23.vercel.app`) → Render (`medibot-api-v23`, Singapore, free)
+→ Neon (`medibot-v23`, Postgres 16.16, pgvector 0.8.7, Singapore). LLM: Groq.
+
+| Check | Result |
+|---|---|
+| Migrations on Neon | `0002_v23_schema`, all 9 tables, HNSW + GIN indexes |
+| Knowledge base copied (pg_dump → Neon, ~2.5 min) | 5,476 sources / 29,540 chunks / 29,540 tsvectors, 175 MB |
+| Retrieval on Neon | asthma question → 3 "Asthma" chunks (best 0.894); bread-baking → nothing (0.585 < 0.66 gate) |
+| Groq model choice | `qwen/qwen3.8-27b`: grounded answers in ~2 s, follow-ups rewritten correctly, no `<think>` output. `openai/gpt-oss-120b` rejected: its hidden reasoning used up the 80-token follow-up-rewrite budget ("treatment of") |
+| Render `/api/v1/ready` | database ok, schema `0002_v23_schema`, 29,540 chunks |
+| `/api/v1/status` through Vercel's `/api` proxy | AI on, provider "Qwen3 27B on Groq" |
+| Vercel response headers | CSP, HSTS (2 years, preload), `X-Frame-Options: DENY` |
+| Live chat: early symptoms of type 2 diabetes | grounded, 3 NIH sources, a few seconds |
+| Live chat: "How is it treated?" (follow-up) | grounded in 2 NIH diabetes sources |
+| Live chat: crushing chest pain to left arm | emergency banner with 112 / 911 and clinician-review button |
+| Admin console (admin created with `create_user` against Neon) | 5,476 documents, 29,540 chunks; Users/Audit tabs load |
+
+Known on the live site: a few MedQuAD documents have numeric titles (e.g. "0000424") from the source data.
+
 ## Not tested / out of scope
 * Load and soak testing; multi-instance rate limiting.
 * Real escalation webhook delivery to Slack/Teams (logic tested with no webhook configured).
 * Screen-reader testing with NVDA/VoiceOver (semantic HTML, labels, focus-visible and dialog focus handled; not audited with assistive tech).
-* Deployment on Render/Vercel/Neon (no accounts — see DEPLOYMENT.md).
 * Clinical accuracy of generated answers.

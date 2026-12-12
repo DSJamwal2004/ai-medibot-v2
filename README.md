@@ -4,6 +4,8 @@ MediBot answers general health questions using retrieval-augmented generation ov
 articles (MedQuAD), cites the passages it used, recognises possible emergencies with deterministic
 rules before any AI runs, and lets users ask for a clinician to review a conversation.
 
+**Live demo:** https://medibot-v23.vercel.app (free tier — the first request after 15 minutes idle takes about a minute).
+
 > **MediBot is not a doctor.** It gives general information, can be wrong, and must not be used for
 > emergencies. Do not use it with real patient data until you have completed the checks in
 > [DEPLOYMENT.md](DEPLOYMENT.md) and [RISK_REGISTER.md](RISK_REGISTER.md).

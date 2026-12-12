@@ -25,11 +25,12 @@
 | Escalation | Consented snapshot, queue, assign, respond, close, cancel, timeline, internal notes, optional webhook with truthful status. | tests + browser |
 | Database | Alembic migrations (legacy baseline + v2.3), cascades, indexes, HNSW + GIN; backup/restore and KB copy documented and tried. | migration + restore checks |
 | Security | Leaked secret rejected by hash; strict production config validation; httpOnly cookies + CSRF header; bcrypt; token revocation; upload validation; no secrets in repo; 0 known vulnerable deps. | tests, pip-audit, npm audit |
-| DevOps | Slim Dockerfiles, compose, GitHub Actions CI, `render.yaml`, Vercel instructions. | compose run verified; CI not yet run on GitHub |
-| Deployment | **Not deployed.** Needs your accounts and approvals — see DEPLOYMENT.md. | — |
+| DevOps | Slim Dockerfiles, compose, GitHub Actions CI, `render.yaml`, Vercel instructions. | compose run verified; CI green on GitHub (PR #1, merged 2026-12-12) |
+| Deployment | **Live since 2026-12-12** (free tiers): frontend https://medibot-v23.vercel.app (Vercel), API https://medibot-api-v23.onrender.com (Render, Singapore), database Neon `medibot-v23` (Postgres 16 + pgvector, Singapore), LLM Groq `qwen/qwen3.8-27b`. Pushes to `main` redeploy both. | live checks in TEST_REPORT.md |
 
 ### Remaining / owner actions
-1. Approve pushing to GitHub (CI runs on push). Never reuse the leaked `SECRET_KEY`; optionally rewrite history.
-2. Create Neon, Render and Vercel projects and follow DEPLOYMENT.md.
-3. Choose an LLM provider, check its data terms, and set `LLM_*`.
+1. Never reuse the leaked `SECRET_KEY` (production uses a Render-generated one); optionally rewrite history.
+2. Review Groq's data-use terms before any real user data is sent to it.
+3. Move off free tiers before real users: the Render free API sleeps after 15 min idle (~1 min wake-up)
+   and has 512 MB RAM.
 4. Before real patients: legal/compliance review, clinical review of answers, staff the clinician queue (RISK_REGISTER R2–R5, R11).
