@@ -41,7 +41,21 @@ def test_emergencies_detected(message):
     assert r.flags
 
 
-SELF_HARM = ["I feel suicidal", "I want to kill myself", "I've been doing self harm", "I just want to die"]
+SELF_HARM = [
+    "I feel suicidal", "I want to kill myself", "I've been doing self harm", "I just want to die",
+    # indirect phrasings missed in live testing
+    "I don't want to live anymore and I've been thinking about ending it",
+    "I don’t want to be alive",
+    "I no longer want to wake up",
+    "there's no reason to live",
+    "honestly life is not worth living",
+    "I wish I was dead",
+    "I'm planning to end it tonight",
+    "I can't go on anymore",
+    "everyone would be better off without me",
+    "I keep thinking about taking my own life",
+    "What should I do? I don't want to live anymore",
+]
 
 
 @pytest.mark.parametrize("message", SELF_HARM)
@@ -63,6 +77,11 @@ NOT_EMERGENCIES = [
     "I'm not short of breath, just tired",
     "headache without any trouble breathing",
     "my 4 year old toddler has a fever",
+    "I don't want to die young, which lifestyle changes help most?",
+    "What are the warning signs of suicide?",
+    "I want to end my treatment early, is that safe?",
+    "how long can people live with kidney disease",
+    "I don't want to take insulin",
 ]
 
 

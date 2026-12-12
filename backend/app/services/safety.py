@@ -57,6 +57,19 @@ SELF_HARM_PATTERNS: list[tuple[str, str, str]] = [
     (r"\b(kill|killing)\s+myself\b|\bend\s+(my|it\s+all|my\s+own)\s+life\b|\bend\s+it\s+all\b", "self_harm", "Thoughts of suicide"),
     (r"\b(want|wanted|wanting)\s+to\s+die\b|\bbetter\s+off\s+dead\b", "self_harm", "Thoughts of suicide"),
     (r"\bself[- ]?harm(ing)?\b|\b(hurt|hurting|cut|cutting|harm|harming)\s+myself\b", "self_harm", "Self-harm"),
+    # Indirect phrasings (found missing in live testing, 2026-12-12). Each pattern starts at its own negation
+    # word ("don't want to live"), so the negation check, which looks only before the match, does not cancel it.
+    (r"\b(don'?t|do\s+not|no\s+longer)\s+(really\s+|even\s+)?want\s+to\s+(live|be\s+alive|be\s+here|exist|wake\s+up)\b",
+     "self_harm", "Thoughts of suicide"),
+    (r"\b(no|nothing)\s+(reason|point)\s+(to|in|for)\s+(live|living|going\s+on|life)\b|\bnot\s+worth\s+living\b",
+     "self_harm", "Thoughts of suicide"),
+    (r"\bwish\s+i\s+(was|were)\s+dead\b|\bwish\s+i\s+(could|would)\s+(just\s+)?(die|not\s+wake\s+up)\b|\brather\s+be\s+dead\b",
+     "self_harm", "Thoughts of suicide"),
+    (r"\b(take|taking|took)\s+my\s+(own\s+)?life\b|\b(hang|hanging|shoot|shooting|drown|drowning)\s+myself\b",
+     "self_harm", "Thoughts of suicide"),
+    (r"\b(thinking|think|thought|thoughts|plan|planning|planned|going|want|wanting|decided|ready)\s+(about\s+|of\s+|to\s+)?"
+     r"(ending|end)\s+(it|things|everything|my\s+life)\b", "self_harm", "Thoughts of suicide"),
+    (r"\bcan'?t\s+go\s+on\b|\bcannot\s+go\s+on\b|\bbetter\s+off\s+without\s+me\b", "self_harm", "Thoughts of suicide"),
 ]
 
 PREGNANCY_CONTEXT = r"\b(pregnant|pregnancy|expecting|weeks\s+along|trimester)\b"
