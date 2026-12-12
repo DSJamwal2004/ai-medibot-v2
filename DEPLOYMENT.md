@@ -27,7 +27,9 @@ accounts, payment decisions or secrets are yours to take. Nothing has been pushe
 ### 1. Database (Neon)
 1. Create a project (region close to your Render region), database `medibot`.
 2. In the SQL editor: `CREATE EXTENSION IF NOT EXISTS vector;` (migrations also do this).
-3. Copy the **pooled** connection string; you'll use it as `DATABASE_URL`
+3. Copy the **direct** connection string (turn *Connection pooling* off in the Connect dialog — the host has no
+   `-pooler`); you'll use it as `DATABASE_URL`. Startup migrations take a session-level advisory lock, which
+   is not reliable through PgBouncer's transaction pooling, and one backend instance needs only a few connections
    (`postgresql://…` is accepted and normalised to the psycopg driver; keep `sslmode=require`).
 
 ### 2. Load the knowledge base into Neon
@@ -49,7 +51,7 @@ cd backend && DATABASE_URL="<neon url>" python -m app.scripts.ingest_medquad --p
 ### 3. Backend (Render)
 1. New → Blueprint → select the repo; Render reads `render.yaml`.
 2. Fill the `sync: false` variables:
-   * `DATABASE_URL` — Neon pooled URL
+   * `DATABASE_URL` — Neon direct (non-pooled) URL
    * `CORS_ORIGINS` — your Vercel URL, e.g. `https://medibot.vercel.app`
    * `PUBLIC_APP_URL` — same URL (used in escalation webhook links)
    * `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_PROVIDER_LABEL` — see `.env.example`
