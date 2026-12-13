@@ -6,7 +6,7 @@ Date: 2026-12-12 · Machine: Windows 11, Python 3.12, Node 22, Docker Desktop, P
 
 | Suite | Result |
 |---|---|
-| Backend unit + API integration (pytest, real Postgres) | **102 passed**, 0 failed (≈36 s) |
+| Backend unit + API integration (pytest, real Postgres) | **126 passed**, 0 failed (≈38 s) |
 | Backend lint (ruff) | clean |
 | Python dependency audit (pip-audit) | no known vulnerabilities |
 | Frontend type-check (tsc) | clean |
@@ -145,6 +145,16 @@ Also fixed after launch: 639 stored headings ended in "??" (as written in the ca
 update, locally and on Neon: 0 remaining; full-text vectors recomputed automatically (29,540 / 29,540).
 Stored embeddings were not recomputed (one extra "?" in the embedded heading has no practical effect);
 "Who is at risk for anal cancer?" still retrieves the "Anal Cancer" document on Neon (0.876).
+
+Dead source links (2026-12-13): MedQuAD's 2017 links were checked one by one with
+`python -m app.scripts.fix_source_links check` (5,476 links, 15 min). 71 still work; 2,148 had moved to a new
+NIH/CDC address (mostly ghr.nlm.nih.gov and nlm.nih.gov/medlineplus → medlineplus.gov) and now point there;
+3,257 are gone (all 2,684 GARD rare-disease pages, NINDS, NIDDK, NIHSeniorHealth, some cancer.gov and CDC
+pages) and now open a MedlinePlus search for the document's title. CDC blocks scripts with 403, so its 59
+links were re-checked in a browser: 6 corrected by hand (5 still work, whipworm moved). Applied locally and on
+Neon: 5,405 updated, a second run changes nothing, 0 old GARD links left. Source links in answers now say
+"Search MedlinePlus for this topic" when they lead to a search. 5 new tests. Answers already saved in past
+conversations keep the old links.
 
 ## Not tested / out of scope
 * Load and soak testing; multi-instance rate limiting.

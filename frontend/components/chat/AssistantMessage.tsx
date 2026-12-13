@@ -7,6 +7,7 @@ import clsx from "clsx";
 import { AlertTriangle, BookOpen, ChevronDown, ExternalLink, Info, PhoneCall, Stethoscope } from "lucide-react";
 import type { AssistantMeta, Message } from "@/lib/api";
 import { Badge } from "@/components/ui/primitives";
+import { sourceLinkLabel } from "@/lib/sourceLinks";
 
 /** Turn [n] markers into links to the matching source entry; markers without a source are left as text. */
 function linkCitations(text: string, msgId: number, valid: Set<number>) {
@@ -103,7 +104,7 @@ function SourceList({ meta, msgId }: { meta: AssistantMeta; msgId: number }) {
                   <p className="mt-1.5 text-xs leading-relaxed text-slate-600">{s.excerpt}</p>
                   {s.url && (
                     <a href={s.url} target="_blank" rel="noopener noreferrer nofollow" className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-brand-700 hover:underline">
-                      Open original page <ExternalLink className="h-3 w-3" aria-hidden />
+                      {sourceLinkLabel(s.url)} <ExternalLink className="h-3 w-3" aria-hidden />
                       <span className="sr-only">(opens in a new tab)</span>
                     </a>
                   )}

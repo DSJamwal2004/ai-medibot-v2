@@ -19,7 +19,7 @@
 | Area | State | Evidence |
 |---|---|---|
 | Frontend | Rebuilt on Next 16 / React 19: landing, register (consent) / login, chat with sidebar (search, rename, delete), cited answers, risk and emergency banners, clinician-review dialog, requests page, settings (profile, password, sign out everywhere, delete account), clinician console, admin console, privacy page, 404. Responsive; labelled controls; honest AI-status banner. | typecheck, lint, build; browser walkthrough |
-| Backend | All endpoints implemented with role checks, ownership scoping, rate limits, audit log, request ids, security headers, health/readiness/status. | 102 tests pass |
+| Backend | All endpoints implemented with role checks, ownership scoping, rate limits, audit log, request ids, security headers, health/readiness/status. | 126 tests pass |
 | AI / RAG | Hybrid pgvector + full-text retrieval with evidence gate over 29,540 MedQuAD chunks; grounded single-call generation with validated citations; follow-up condensation; rolling summary; deterministic emergency screen; extractive fallback. | tests + retrieval eval (20/20, 8/8) + real local model (Qwen 2.5 3B) |
 | Memory | Create/continue/rename/delete/search conversations; bounded history (10 messages / 6,000 chars) + summary; strict per-user isolation. | tests + live check |
 | Escalation | Consented snapshot, queue, assign, respond, close, cancel, timeline, internal notes, optional webhook with truthful status. | tests + browser |

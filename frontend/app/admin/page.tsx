@@ -7,6 +7,7 @@ import { api, type AdminUser, type AuditEvent, type DocumentSource, type Role } 
 import { RequireAuth, useAuth } from "@/lib/auth";
 import { PageShell } from "@/components/AppHeader";
 import { Alert, Badge, Button, Field, Modal, Spinner, formatDate, inputClass } from "@/components/ui/primitives";
+import { sourceLinkLabel } from "@/lib/sourceLinks";
 
 function Knowledge() {
   const [stats, setStats] = useState<{ sources: number; chunks: number; by_kind: Record<string, number> } | null>(null);
@@ -115,7 +116,7 @@ function Knowledge() {
                     <tr key={d.id}>
                       <td className="px-4 py-2.5">
                         {d.url ? (
-                          <a href={d.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 hover:underline">
+                          <a href={d.url} target="_blank" rel="noopener noreferrer" title={sourceLinkLabel(d.url)} className="inline-flex items-center gap-1 hover:underline">
                             {d.title} <ExternalLink className="h-3 w-3 text-muted" aria-hidden />
                           </a>
                         ) : (
