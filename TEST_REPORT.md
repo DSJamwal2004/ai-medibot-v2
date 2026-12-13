@@ -6,14 +6,14 @@ Date: 2026-12-12 · Machine: Windows 11, Python 3.12, Node 22, Docker Desktop, P
 
 | Suite | Result |
 |---|---|
-| Backend unit + API integration (pytest, real Postgres) | **126 passed**, 0 failed (≈38 s) |
+| Backend unit + API integration (pytest, real Postgres) | **130 passed**, 0 failed (≈37 s) |
 | Backend lint (ruff) | clean |
 | Python dependency audit (pip-audit) | no known vulnerabilities |
 | Frontend type-check (tsc) | clean |
 | Frontend lint (eslint, next config) | 0 errors, 5 warnings (`react-hooks/set-state-in-effect` on data-fetching effects, downgraded to warning deliberately) |
 | Frontend production build (next build) | success, 11 routes |
 | npm audit | 0 vulnerabilities |
-| Retrieval evaluation on the full MedQuAD index | hit@5 20/20 in-scope; 8/8 out-of-scope rejected at gate 0.66 |
+| Retrieval evaluation on the full MedQuAD index | hit@5 20/20 in-scope; 8/8 out-of-scope rejected at gate 0.66; overlapping names: top-1 12/12, precision@5 0.93 |
 | Browser end-to-end walkthrough (built-in browser, prod build) | passed — details below |
 | Live API isolation check | passed |
 | KB copy procedure (pg_dump → fresh DB) | passed (29,540 chunks, ~1 min) |
@@ -35,6 +35,7 @@ so generation paths are deterministic. Nothing patches the code under test.
 | `test_chat.py` | grounded generation with validated citations (invalid `[n]` removed), no citations when nothing relevant, follow-ups use conversation history, conversations don't share context, emergency short-circuit (LLM not called), smalltalk, LLM failure → extractive with notice, no-LLM mode reported honestly, LLM risk/escalation flags used, safety risk floor overrides a low LLM risk, empty/oversized messages rejected, metadata persisted and returned in history, long conversation builds a summary and bounds context |
 | `test_isolation_and_conversations.py` | user B cannot read/rename/delete/continue user A's conversation (404) and lists only their own; rename, search, delete; list ordered by recent activity |
 | `test_escalations.py` | full lifecycle; consent required; one open request per conversation (409); "responded" requires a response; invalid transition rejected; internal notes hidden from the user; clinician/admin-only queue; cancel (and no double cancel); webhook notification status truthful |
+| `test_retrieval.py` | a condition whose name contains another's ("Parsonage Turner syndrome" vs "Turner syndrome") gets only its own evidence; the shorter name still finds its own condition; a question naming both keeps both; unrelated questions get no evidence |
 | `test_admin_and_health.py` | uploaded document becomes retrievable + audited; `.exe`, fake PDF and too-short text rejected; admin endpoints need admin; role change forces re-login; `/health`, `/ready`, `/status` and security headers |
 
 Migration: a copy of the legacy v2.2 schema with data was stamped at `0001_baseline` and upgraded to
@@ -51,6 +52,14 @@ as "I keep feeling thirsty and peeing a lot") and 8 out-of-scope questions.
 * Gate sweep: any value 0.60–0.70 kept 20/20 in-scope and rejected 8/8 out-of-scope. **0.66** was chosen
   (middle of the margin); strong keyword matches are allowed down to 0.61.
 * Retrieval latency: 15–300 ms per query on the laptop.
+* Overlapping condition names (12 questions such as "What is Parsonage-Turner syndrome?" next to
+  "Turner syndrome", Wolff-Parkinson-White next to Parkinson's): first source on the named condition
+  **12/12**, share of the top 5 on it **0.93**. Before the 2026-12-13 ranking fix: 10/12 and 0.83, and
+  Parsonage-Turner got 1 matching source of 5 (four were Turner syndrome). The keyword search now ranks a
+  chunk by how much of the question it covers, each word weighted by rarity, and when a document's title
+  contains every rare word of the question, evidence lacking any of them is dropped (not when a rare word is
+  used twice, e.g. "Is Parsonage-Turner syndrome related to Turner syndrome?", which keeps evidence for both). Cost on Neon, measured
+  from India: about 450 ms instead of 380 ms for a short question, 730 ms instead of 400 ms for a long one.
 
 Limitations: 28 questions is a small set chosen by the developer; it measures topical relevance of
 retrieval, not answer correctness. Clinical validation of answers has not been done.

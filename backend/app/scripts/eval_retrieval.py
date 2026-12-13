@@ -36,6 +36,22 @@ IN_SCOPE = [
     ("what helps with lower back pain", ["back pain"]),
     ("What is shingles and how is it treated?", ["shingles"]),
 ]
+# Conditions whose names share words with another condition: (question, phrase every top-k source
+# title should contain). Measures top-1 accuracy and precision@k, not just hit@k.
+NAME_CLASH = [
+    ("What is Parsonage-Turner syndrome?", "parsonage"),
+    ("What is Turner syndrome?", "turner syndrome"),
+    ("What are the symptoms of Wolff-Parkinson-White syndrome?", "wolff"),
+    ("What is Marfan syndrome?", "marfan syndrome"),
+    ("What causes Noonan syndrome?", "noonan"),
+    ("What is Down syndrome?", "down syndrome"),
+    ("What is Klinefelter syndrome?", "klinefelter"),
+    ("What is Reye's syndrome?", "reye"),
+    ("What is Tourette syndrome?", "tourette"),
+    ("What is Guillain-Barre syndrome?", "guillain"),
+    ("What is Prader-Willi syndrome?", "prader"),
+    ("How is Creutzfeldt-Jakob disease spread?", "creutzfeldt"),
+]
 OUT_OF_SCOPE = [
     "How do I repair a punctured bicycle tyre?",
     "What is the capital of Australia?",
@@ -71,7 +87,18 @@ def main() -> None:
             best_out.append(r.best_similarity)
             print(f"  {r.best_similarity:.3f} | {q[:48]:48} | {[c.title for c in r.chunks[:2]]}")
 
-    print(f"\nin-scope best-sim  min {min(best_in):.3f}  median {statistics.median(best_in):.3f}")
+        print("NAME CLASH (matching/k | top-1 | other titles)")
+        top1, precision = 0, 0.0
+        for q, phrase in NAME_CLASH:
+            r = retrieve(db, q, top_k=args.k)
+            ok = [phrase in c.title.lower() for c in r.chunks]
+            top1 += bool(ok and ok[0])
+            precision += sum(ok) / max(1, len(ok))
+            others = [c.title for c in r.chunks if phrase not in c.title.lower()]
+            print(f"  {sum(ok)}/{len(ok)} | {'Y' if ok and ok[0] else 'N'} | {q[:48]:48} | {others}")
+
+    print(f"\nname clash: top-1 correct {top1}/{len(NAME_CLASH)}, mean precision@{args.k} {precision / len(NAME_CLASH):.2f}")
+    print(f"in-scope best-sim  min {min(best_in):.3f}  median {statistics.median(best_in):.3f}")
     print(f"out-scope best-sim max {max(best_out):.3f}  median {statistics.median(best_out):.3f}")
     print(f"hit@{args.k}: {hits}/{len(IN_SCOPE)}" + (f" (gate {args.gate})" if args.gate else ""))
     for gate in (0.55, 0.58, 0.60, 0.62, 0.64, 0.66, 0.68, 0.70):

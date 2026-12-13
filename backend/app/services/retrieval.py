@@ -18,6 +18,11 @@ logger = get_logger("retrieval")
 
 _RRF_K = 60
 _MAX_CHUNKS_PER_SOURCE = 2
+# A term found in at most this many chunks is "rare": in practice a condition's name (parsonage: 7,
+# tourette: 22, marfan: 54) rather than an everyday word (stomach: 567, syndrome: 7,267).
+_RARE_TERM_MAX_CHUNKS = 60
+# When the question names one document's topic, that document may supply more of the evidence.
+_MAX_CHUNKS_PER_FOCUS_SOURCE = 4
 
 
 @dataclass
@@ -65,16 +70,37 @@ _VECTOR_SQL = text(
     """
 )
 
-# OR-combine query terms (plainto_tsquery ANDs them, which rarely matches natural-language questions).
+# OR-combine query terms (plainto_tsquery ANDs them, which rarely matches natural-language questions),
+# then rank by how much of the question a chunk covers, each term weighted by its rarity (IDF), before
+# ts_rank_cd. Ranking by ts_rank_cd alone let chunks that repeat common terms win: for "What is
+# Parsonage-Turner syndrome?" every "Turner syndrome" chunk outranked the ones that contain "parsonage".
+# Term weights are looked up first, in their own small query, so the counts run once per term
+# rather than once per matching chunk.
+_TERM_WEIGHT_SQL = text(
+    """
+    SELECT lex, uses, df, ln(total::float / greatest(1, df)) AS idf
+    FROM (
+      SELECT v.lexeme AS lex, coalesce(array_length(v.positions, 1), 1) AS uses,
+             greatest(1, (SELECT count(*) FROM document_chunks)) AS total,
+             (SELECT count(*) FROM document_chunks WHERE tsv @@ quote_literal(v.lexeme)::tsquery) AS df
+      FROM unnest(to_tsvector('english', :t)) AS v
+    ) t
+    """
+)
+
 _KEYWORD_SQL = text(
     """
     WITH q AS (
       SELECT NULLIF(replace(plainto_tsquery('english', :t)::text, '&', '|'), '') AS qs
     )
-    SELECT c.id, ts_rank_cd(c.tsv, to_tsquery('english', q.qs)) AS rank
+    SELECT c.id,
+           ts_rank_cd(c.tsv, to_tsquery('english', q.qs)) AS rank,
+           (SELECT coalesce(sum(w.idf), 0)
+              FROM unnest(CAST(:lexes AS text[]), CAST(:idfs AS float8[])) AS w(lex, idf)
+             WHERE c.tsv @@ quote_literal(w.lex)::tsquery) AS coverage
     FROM document_chunks c, q
     WHERE q.qs IS NOT NULL AND c.tsv @@ to_tsquery('english', q.qs)
-    ORDER BY rank DESC
+    ORDER BY coverage DESC, rank DESC
     LIMIT :n
     """
 )
@@ -82,7 +108,11 @@ _KEYWORD_SQL = text(
 _DETAIL_SQL = text(
     """
     SELECT c.id, c.source_id, c.heading, c.content, s.title, s.source_name, s.url,
-           1 - (c.embedding <=> CAST(:q AS vector)) AS sim
+           1 - (c.embedding <=> CAST(:q AS vector)) AS sim,
+           ARRAY(SELECT l FROM unnest(CAST(:rare AS text[])) AS l
+                 WHERE c.tsv @@ quote_literal(l)::tsquery) AS rare_in_text,
+           ARRAY(SELECT l FROM unnest(CAST(:rare AS text[])) AS l
+                 WHERE to_tsvector('english', s.title) @@ quote_literal(l)::tsquery) AS rare_in_title
     FROM document_chunks c JOIN document_sources s ON s.id = c.source_id
     WHERE c.id = ANY(:ids)
     """
@@ -102,7 +132,9 @@ def retrieve(db: Session, query: str, top_k: int | None = None, min_similarity: 
 
     qvec = _vec_literal(embed_query(query))
     vector_hits = db.execute(_VECTOR_SQL, {"q": qvec, "n": n}).all()
-    keyword_hits = db.execute(_KEYWORD_SQL, {"t": query[:500], "n": n}).all()
+    weights = db.execute(_TERM_WEIGHT_SQL, {"t": query[:500]}).all()
+    keyword_hits = db.execute(_KEYWORD_SQL, {"t": query[:500], "n": n, "lexes": [w.lex for w in weights],
+                                             "idfs": [float(w.idf) for w in weights]}).all()
 
     vrank = {row.id: i + 1 for i, row in enumerate(vector_hits)}
     krank = {row.id: i + 1 for i, row in enumerate(keyword_hits)}
@@ -112,11 +144,24 @@ def retrieve(db: Session, query: str, top_k: int | None = None, min_similarity: 
         result.elapsed_ms = int((time.monotonic() - t0) * 1000)
         return result
 
-    details = {row.id: row for row in db.execute(_DETAIL_SQL, {"q": qvec, "ids": ids}).all()}
+    # Hyphenated words are indexed both whole and as their parts; only the parts are needed here, and
+    # a title written without the hyphen ("Parsonage Turner syndrome") lacks the whole form.
+    rare = {w.lex for w in weights if 0 < w.df <= _RARE_TERM_MAX_CHUNKS and "-" not in w.lex}
+    details = {row.id: row for row in db.execute(_DETAIL_SQL, {"q": qvec, "ids": ids, "rare": sorted(rare)}).all()}
+    # Topic focus: when a candidate document's title contains every rare term of the question, the
+    # question names that topic ("What is Parsonage-Turner syndrome?"), so evidence lacking any of those
+    # terms is about something else ("Turner syndrome") and is dropped.
+    # A rare word used twice ("Is Parsonage-Turner syndrome related to Turner syndrome?") means the question
+    # names more than one topic, so nothing is dropped.
+    single_topic = all(w.uses == 1 for w in weights if w.lex in rare)
+    focus = bool(rare) and single_topic and any(
+        rare <= set(row.rare_in_title) and row.sim >= gate - 0.05 for row in details.values())
     fused: list[RetrievedChunk] = []
     for cid in ids:
         row = details.get(cid)
         if row is None:
+            continue
+        if focus and not rare <= set(row.rare_in_text) | set(row.rare_in_title):
             continue
         score = (1 / (_RRF_K + vrank[cid]) if cid in vrank else 0) + (1 / (_RRF_K + krank[cid]) if cid in krank else 0)
         fused.append(
@@ -142,7 +187,7 @@ def retrieve(db: Session, query: str, top_k: int | None = None, min_similarity: 
         strong_keyword = c.keyword_rank is not None and c.keyword_rank <= 3 and c.similarity >= gate - 0.05
         if c.similarity < gate and not strong_keyword:
             continue
-        if per_source.get(c.source_id, 0) >= _MAX_CHUNKS_PER_SOURCE:
+        if per_source.get(c.source_id, 0) >= (_MAX_CHUNKS_PER_FOCUS_SOURCE if focus else _MAX_CHUNKS_PER_SOURCE):
             continue
         per_source[c.source_id] = per_source.get(c.source_id, 0) + 1
         result.chunks.append(c)
